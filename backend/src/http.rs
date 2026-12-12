@@ -1,0 +1,336 @@
+mod pets;
+mod shared_profile;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use axum::{
+    extract::{rejection::JsonRejection, DefaultBodyLimit, Request, State},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use url::{Host, Url};
+
+use crate::application::{
+    pets::OwnerPets,
+    registration::{Register, RegisterError},
+    shared_profiles::SharedProfiles,
+    Login, LoginError,
+};
+
+struct AppState {
+    login: Login,
+    register: Register,
+    pets: OwnerPets,
+    shared_profiles: SharedProfiles,
+    public_origin: String,
+}
+
+pub fn router(
+    login: Login,
+    register: Register,
+    pets: OwnerPets,
+    shared_profiles: SharedProfiles,
+    public_origin: String,
+    allow_loopback_web: bool,
+) -> Router {
+    let api = Router::new()
+        .route(
+            "/api/v1/auth/register",
+            post(register_handler).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/api/v1/auth/login",
+            post(login_handler).layer(DefaultBodyLimit::max(8192)),
+        )
+        .route(
+            "/api/v1/pets",
+            get(pets::list)
+                .post(pets::create)
+                .layer(DefaultBodyLimit::max(40000)),
+        )
+        .route(
+            "/api/v1/pets/{id}",
+            get(pets::detail)
+                .patch(pets::update)
+                .layer(DefaultBodyLimit::max(40000)),
+        )
+        .route(
+            "/api/v1/pets/{id}/share",
+            post(pets::share)
+                .delete(pets::revoke_share)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route("/api/v1/pets/{id}/share/preview", get(pets::share_preview));
+    let api = if allow_loopback_web {
+        api.layer(middleware::from_fn(loopback_cors))
+    } else {
+        api
+    };
+    api.route("/s/{token}", get(shared_profile::show))
+        .with_state(Arc::new(AppState {
+            login,
+            register,
+            pets,
+            shared_profiles,
+            public_origin,
+        }))
+        .merge(
+            utoipa_swagger_ui::SwaggerUi::new("/docs").external_url_unchecked(
+                "/openapi.json",
+                serde_json::from_str(include_str!("../openapi.json"))
+                    .expect("valid embedded OpenAPI JSON"),
+            ),
+        )
+}
+
+async fn loopback_cors(request: Request, next: Next) -> Response {
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .filter(|value| {
+            let Ok(origin) = value.to_str() else {
+                return false;
+            };
+            let Ok(url) = Url::parse(origin) else {
+                return false;
+            };
+            url.scheme() == "http"
+                && url.origin().ascii_serialization() == origin
+                && match url.host() {
+                    Some(Host::Domain("localhost")) => true,
+                    Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(Host::Ipv6(ip)) => ip.is_loopback(),
+                    _ => false,
+                }
+        })
+        .cloned();
+    let preflight = request.method() == Method::OPTIONS
+        && request
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    let mut response = if preflight && origin.is_some() {
+        (
+            StatusCode::NO_CONTENT,
+            [
+                (
+                    header::ACCESS_CONTROL_ALLOW_METHODS,
+                    "GET, POST, PATCH, DELETE",
+                ),
+                (
+                    header::ACCESS_CONTROL_ALLOW_HEADERS,
+                    "authorization, content-type",
+                ),
+            ],
+        )
+            .into_response()
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    if let Some(origin) = origin {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+    }
+    response
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialsRequest {
+    email: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoginResponse {
+    access_token: String,
+    expires_in: i32,
+}
+
+#[derive(Serialize)]
+struct RegisterResponse {
+    id: String,
+    email: String,
+}
+
+async fn register_handler(
+    State(state): State<Arc<AppState>>,
+    payload: Result<Json<CredentialsRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(request) = payload.map_err(json_rejection)?;
+    let owner = state
+        .register
+        .execute(&request.email, request.password)
+        .await
+        .map_err(|error| match error {
+            RegisterError::InvalidFields(fields) => {
+                let mut response = ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation_failed",
+                    "Check the registration fields.",
+                );
+                response.body.fields = fields
+                    .into_iter()
+                    .map(|(field, code)| (field.to_owned(), code))
+                    .collect();
+                response
+            }
+            RegisterError::EmailInUse => ApiError::new(
+                StatusCode::CONFLICT,
+                "email_in_use",
+                "This email already has an account.",
+            ),
+            RegisterError::Internal(error) => error.into(),
+        })?;
+    Ok((
+        StatusCode::CREATED,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(RegisterResponse {
+            id: owner.id.to_string(),
+            email: owner.email,
+        }),
+    )
+        .into_response())
+}
+
+async fn login_handler(
+    State(state): State<Arc<AppState>>,
+    payload: Result<Json<CredentialsRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Json(request) = payload.map_err(json_rejection)?;
+    let email = request.email.trim();
+    if email.is_empty()
+        || email.len() > 254
+        || request.password.is_empty()
+        || request.password.len() > 1024
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "Check the login fields.",
+        ));
+    }
+
+    let session =
+        state
+            .login
+            .execute(email, request.password)
+            .await
+            .map_err(|error| match error {
+                LoginError::InvalidCredentials => ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "unauthenticated",
+                    "Invalid email or password.",
+                ),
+                LoginError::Internal(error) => error.into(),
+            })?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(LoginResponse {
+            access_token: session.access_token,
+            expires_in: session.expires_in,
+        }),
+    )
+        .into_response())
+}
+
+fn json_rejection(rejection: JsonRejection) -> ApiError {
+    let status = rejection.status();
+    let (code, message) = match status {
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => (
+            "unsupported_media_type",
+            "Send the request as application/json.",
+        ),
+        StatusCode::UNPROCESSABLE_ENTITY => ("validation_failed", "Check the request fields."),
+        _ => ("invalid_request", "Invalid request body."),
+    };
+    ApiError::new(status, code, message)
+}
+
+struct ApiError {
+    status: StatusCode,
+    body: ErrorBody,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    error: ErrorBody,
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    message: &'static str,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    fields: BTreeMap<String, &'static str>,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+        Self {
+            status,
+            body: ErrorBody {
+                code,
+                message,
+                fields: BTreeMap::new(),
+            },
+        }
+    }
+
+    fn validation(fields: BTreeMap<String, &'static str>) -> Self {
+        let mut error = Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation_failed",
+            "Check the pet fields.",
+        );
+        error.body.fields = fields;
+        error
+    }
+
+    fn unauthenticated() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthenticated",
+            "A valid access token is required.",
+        )
+    }
+
+    fn invalid_id() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Invalid pet ID.",
+        )
+    }
+
+    fn pet_not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "pet_not_found", "Pet not found.")
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(error: anyhow::Error) -> Self {
+        eprintln!("API request failed: {error:#}");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "The server could not complete the request.",
+        )
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(ErrorResponse { error: self.body }),
+        )
+            .into_response()
+    }
+}

@@ -1,12 +1,16 @@
 import 'dart:ui';
 import 'package:get/get.dart';
+import 'package:pets/app/data/models/owned_pet.dart';
 import 'package:pets/app/data/models/pet.dart';
 import 'package:pets/app/data/repositories/local/mobile_repository.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 class PetController extends GetxController {
   final MobileRepository _mobileRepository = Get.find<MobileRepository>();
-  late final Pet? pet = Get.arguments is Pet ? Get.arguments as Pet : null;
+  late final Object? _routePet = Get.arguments;
+  Pet? get pet => _routePet is Pet ? _routePet as Pet : null;
+  OwnedPet? get ownedPet =>
+      _routePet is OwnedPet ? _routePet as OwnedPet : null;
 
   Future<void> createPDF() async {
     //Create a PDF document.

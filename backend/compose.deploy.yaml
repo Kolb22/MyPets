@@ -1,0 +1,54 @@
+name: mypets-deploy
+
+services:
+  backend:
+    build: .
+    image: ${MYPETS_BACKEND_IMAGE:-mypets-deploy-backend}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgres://mypets:${MYPETS_DB_PASSWORD:?Set a URL-safe database password}@db:5432/mypets"
+      BIND_ADDRESS: "0.0.0.0:8080"
+      PUBLIC_BASE_URL: "https://${MYPETS_PUBLIC_HOST:?Set the public hostname}"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - edge
+      - data
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mypets
+      POSTGRES_USER: mypets
+      POSTGRES_PASSWORD: "${MYPETS_DB_PASSWORD:?Set a URL-safe database password}"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mypets", "-d", "mypets"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - data
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${MYPETS_TUNNEL_TOKEN:-}"
+    depends_on:
+      - backend
+    networks:
+      - edge
+
+networks:
+  edge:
+  data:
+    internal: true
+
+volumes:
+  postgres_data:

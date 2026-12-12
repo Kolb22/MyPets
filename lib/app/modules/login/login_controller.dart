@@ -1,53 +1,74 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:pets/app/data/models/pet.dart';
+import 'package:pets/app/data/dto/userTO.dart';
 import 'package:pets/app/data/repositories/local/pet_repository.dart';
+import 'package:pets/app/data/repositories/remote/user_repository.dart';
 import 'package:pets/app/routes/app_routes.dart';
 
 class LoginController extends GetxController {
   final PetRepository _petRepository = Get.find<PetRepository>();
+  final UserRepository _userRepository = Get.find<UserRepository>();
   final TextEditingController petCodeController = TextEditingController();
-  RxBool isRemembered = false.obs;
+  final RxBool isSubmitting = false.obs;
+  final RxnString errorKey = RxnString();
+
+  late final TextEditingController emailController = TextEditingController(
+    text: Get.arguments is String ? Get.arguments as String : '',
+  );
+  String password = '';
 
   Future<void> submit() async {
-    Get.offNamed(AppRoutes.HOME);
+    if (isSubmitting.value) return;
+    final email = emailController.text.trim();
+    if (email.isEmpty || password.isEmpty) {
+      errorKey.value = 'credentials_required';
+      return;
+    }
+
+    isSubmitting.value = true;
+    errorKey.value = null;
+    try {
+      await _userRepository.login(UserTO(email, password));
+      if (isClosed) return;
+      password = '';
+      Get.offAllNamed(AppRoutes.PETS);
+    } on DioError catch (error) {
+      if (!isClosed) {
+        errorKey.value = error.response?.statusCode == 401
+            ? 'incorrect_credentials'
+            : 'api_unavailable';
+      }
+    } catch (_) {
+      if (!isClosed) errorKey.value = 'api_unavailable';
+    } finally {
+      if (!isClosed) isSubmitting.value = false;
+    }
   }
 
-  void forgotPassword() {
-    Get.snackbar(
-      'forgot_password'.tr,
-      'Comming soon...',
-    );
-  }
+  void forgotPassword() => Get.snackbar('forgot_password'.tr, 'coming_soon'.tr);
 
   Future<void> submitPetCode() async {
     final code = petCodeController.text.trim();
-
     if (code.isEmpty) {
-      Get.snackbar('Pet code required', 'Insert a pet code to continue.');
+      Get.snackbar('pet_code'.tr, 'pet_code_required'.tr);
       return;
     }
 
     final pets = await _petRepository.getPets();
-    Pet? matchingPet;
-
+    if (isClosed) return;
     for (final pet in pets) {
       if (pet.code.toLowerCase() == code.toLowerCase()) {
-        matchingPet = pet;
-        break;
+        Get.toNamed(AppRoutes.PET, arguments: pet);
+        return;
       }
     }
-
-    if (matchingPet == null) {
-      Get.snackbar('Pet not found', 'No pet matches that code.');
-      return;
-    }
-
-    Get.toNamed(AppRoutes.PET, arguments: matchingPet);
+    Get.snackbar('pet_code'.tr, 'pet_code_not_found'.tr);
   }
 
   @override
   void onClose() {
+    emailController.dispose();
     petCodeController.dispose();
     super.onClose();
   }

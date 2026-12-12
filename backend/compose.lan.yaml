@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      PUBLIC_BASE_URL: "${MYPETS_PUBLIC_BASE_URL:-http://${MYPETS_PUBLIC_HOST:?Set the LAN IP address}:${MYPETS_LAN_PORT:-18080}}"
+    ports:
+      - "${MYPETS_PUBLIC_HOST:?Set the LAN IP address}:${MYPETS_LAN_PORT:-18080}:8080"
