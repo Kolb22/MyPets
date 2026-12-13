@@ -78,7 +78,13 @@ class BottomSplashMenuPart extends StatelessWidget {
                   borderRadius: BorderRadius.circular(6.0),
                 ),
                 child: TextButton(
-                  onPressed: () => {Get.toNamed(AppRoutes.REGISTER)},
+                  onPressed: () async {
+                    final email = await Get.toNamed(AppRoutes.REGISTER);
+                    if (email is String && context.mounted) {
+                      await Get.toNamed<void>(AppRoutes.LOGIN,
+                          arguments: email);
+                    }
+                  },
                   style: TextButton.styleFrom(
                     shadowColor: Colors.black,
                     shape: RoundedRectangleBorder(
@@ -88,8 +94,8 @@ class BottomSplashMenuPart extends StatelessWidget {
                     child: Transform(
                       alignment: Alignment.center,
                       transform: Matrix4.rotationY(math.pi),
-                      child: const Text("Register",
-                          style: TextStyle(
+                      child: Text('register'.tr,
+                          style: const TextStyle(
                               color: Colors.black,
                               fontFamily: "Poppins-Bold",
                               fontSize: 18,

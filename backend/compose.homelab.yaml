@@ -1,0 +1,42 @@
+services:
+  backend:
+    build: !reset null
+    image: ${MYPETS_BACKEND_IMAGE:?Set a published backend image}
+    environment:
+      MYPETS_PRODUCTION: "true"
+    init: true
+    stop_grace_period: 20s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: ${MYPETS_BACKEND_CPUS:-2.0}
+    mem_limit: ${MYPETS_BACKEND_MEMORY:-256m}
+    logging: &rotating-logs
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: homelab_proxy
+      traefik.http.routers.mypets.rule: Host(`${MYPETS_PUBLIC_HOST:?Set the public hostname}`)
+      traefik.http.routers.mypets.entrypoints: web
+      traefik.http.routers.mypets.service: mypets
+      traefik.http.routers.mypets.observability.accesslogs: "false"
+      traefik.http.routers.mypets.observability.tracing: "false"
+      traefik.http.services.mypets.loadbalancer.server.port: "8080"
+
+  db:
+    cpus: ${MYPETS_DB_CPUS:-1.0}
+    mem_limit: ${MYPETS_DB_MEMORY:-512m}
+    logging: *rotating-logs
+    labels:
+      traefik.enable: "false"
+
+  tunnel:
+    scale: 0
+
+networks:
+  edge:
+    external: true
+    name: homelab_proxy

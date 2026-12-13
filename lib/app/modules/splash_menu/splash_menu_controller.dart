@@ -1,17 +1,16 @@
 import 'package:get/get.dart';
 
-class SplashMenuController extends GetxController{
-
+class SplashMenuController extends GetxController {
   @override
   void onReady() {
     _init();
   }
 
   Future<void> _init() async {
-    try{
-     // await Future.delayed(const Duration(seconds: 60));
+    try {
+      // await Future.delayed(const Duration(seconds: 60));
       //Get.offNamed(AppRoutes.LOGIN);
-    } catch (e){
+    } catch (e) {
       e.printError();
     }
   }

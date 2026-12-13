@@ -16,8 +16,10 @@ dependencies:
   get: ^4.6.6
   flutter_screenutil: ^5.9.3
   share_plus: ^13.2.0
+  url_launcher: ^6.3.3
   syncfusion_flutter_pdf: ^34.1.30
   path_provider: ^2.0.9
+  dio: ^4.0.6
   open_file: ^4.0.0
 
 dev_dependencies:
