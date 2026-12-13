@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'icon_font.dart';
 
-
 class PetIcon extends StatelessWidget {
   final Color? color;
   final String? iconName;
@@ -23,8 +22,7 @@ class PetIcon extends StatelessWidget {
       child: Container(
           color: color,
           padding: EdgeInsets.all(padding),
-          child: IconFont(
-              color: Colors.white, iconName: iconName, size: size)),
+          child: IconFont(color: Colors.white, iconName: iconName, size: size)),
     );
   }
 }

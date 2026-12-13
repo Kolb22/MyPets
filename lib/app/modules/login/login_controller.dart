@@ -1,7 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:pets/app/data/dto/userTO.dart';
+import 'package:pets/app/data/dto/user_to.dart';
 import 'package:pets/app/data/repositories/local/pet_repository.dart';
 import 'package:pets/app/data/repositories/remote/user_repository.dart';
 import 'package:pets/app/routes/app_routes.dart';

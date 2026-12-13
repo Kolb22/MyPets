@@ -1,7 +1,8 @@
+mod auth;
 mod pets;
 mod shared_profile;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, Request, State},
@@ -12,6 +13,8 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use tokio::{sync::Semaphore, time::timeout};
 use url::{Host, Url};
 
 use crate::application::{
@@ -21,30 +24,32 @@ use crate::application::{
     Login, LoginError,
 };
 
-struct AppState {
-    login: Login,
-    register: Register,
-    pets: OwnerPets,
-    shared_profiles: SharedProfiles,
-    public_origin: String,
+pub struct AppState {
+    pub login: Login,
+    pub register: Register,
+    pub pets: OwnerPets,
+    pub shared_profiles: SharedProfiles,
+    pub public_origin: String,
 }
 
-pub fn router(
-    login: Login,
-    register: Register,
-    pets: OwnerPets,
-    shared_profiles: SharedProfiles,
-    public_origin: String,
-    allow_loopback_web: bool,
-) -> Router {
+pub fn router(state: AppState, pool: PgPool, allow_loopback_web: bool, production: bool) -> Router {
+    let auth_slots = Arc::new(Semaphore::new(12));
     let api = Router::new()
         .route(
             "/api/v1/auth/register",
-            post(register_handler).layer(DefaultBodyLimit::max(8192)),
+            auth::limit(
+                post(register_handler).layer(DefaultBodyLimit::max(8192)),
+                auth_slots.clone(),
+                production.then_some(30),
+            ),
         )
         .route(
             "/api/v1/auth/login",
-            post(login_handler).layer(DefaultBodyLimit::max(8192)),
+            auth::limit(
+                post(login_handler).layer(DefaultBodyLimit::max(8192)),
+                auth_slots,
+                production.then_some(120),
+            ),
         )
         .route(
             "/api/v1/pets",
@@ -70,21 +75,55 @@ pub fn router(
     } else {
         api
     };
-    api.route("/s/{token}", get(shared_profile::show))
-        .with_state(Arc::new(AppState {
-            login,
-            register,
-            pets,
-            shared_profiles,
-            public_origin,
-        }))
-        .merge(
+    let app = api
+        .layer(middleware::from_fn(request_deadline))
+        .route("/s/{token}", get(shared_profile::show))
+        .with_state(Arc::new(state))
+        .route(
+            "/health/live",
+            get(|| async { health(StatusCode::NO_CONTENT) }),
+        )
+        .route("/health/ready", get(move || ready(pool)));
+    if production {
+        app
+    } else {
+        app.merge(
             utoipa_swagger_ui::SwaggerUi::new("/docs").external_url_unchecked(
                 "/openapi.json",
                 serde_json::from_str(include_str!("../openapi.json"))
                     .expect("valid embedded OpenAPI JSON"),
             ),
         )
+    }
+}
+
+fn health(status: StatusCode) -> impl IntoResponse {
+    (status, [(header::CACHE_CONTROL, "no-store")])
+}
+
+async fn ready(pool: PgPool) -> impl IntoResponse {
+    let status = match timeout(
+        Duration::from_secs(1),
+        sqlx::query("SELECT 1").execute(&pool),
+    )
+    .await
+    {
+        Ok(Ok(_)) => StatusCode::NO_CONTENT,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    health(status)
+}
+
+async fn request_deadline(request: Request, next: Next) -> Response {
+    match timeout(Duration::from_secs(10), next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "request_timeout",
+            "The server could not complete the request in time.",
+        )
+        .into_response(),
+    }
 }
 
 async fn loopback_cors(request: Request, next: Next) -> Response {
@@ -314,8 +353,8 @@ impl ApiError {
 }
 
 impl From<anyhow::Error> for ApiError {
-    fn from(error: anyhow::Error) -> Self {
-        eprintln!("API request failed: {error:#}");
+    fn from(_error: anyhow::Error) -> Self {
+        eprintln!("API request failed");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",

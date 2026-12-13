@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+    paths:
+      - 'backend/**'
+      - 'lib/**'
+      - 'test/**'
+      - 'assets/**'
+      - 'android/**'
+      - 'ios/**'
+      - 'web/**'
+      - 'pubspec.*'
+      - 'analysis_options.yaml'
+      - '.github/workflows/**'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Rust
+        working-directory: backend
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.96.0 fmt --check
+          cargo +1.96.0 clippy --locked --all-targets -- -D warnings
+          cargo +1.96.0 test --locked
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ARM64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/arm64
+          load: true
+          tags: mypets-backend:ci
+          cache-from: type=gha,scope=mypets-arm64
+          cache-to: type=gha,mode=max,scope=mypets-arm64
+      - name: Test the homelab image with PostgreSQL
+        working-directory: backend
+        env:
+          MYPETS_BACKEND_IMAGE: mypets-backend:ci
+          MYPETS_PUBLIC_HOST: mypets.kevinleon.link
+          MYPETS_DB_PASSWORD: ci-only-placeholder-password-0000000000
+        run: |
+          set -euo pipefail
+          base=(docker compose -f compose.deploy.yaml -f compose.homelab.yaml)
+          "${base[@]}" --profile '*' config --format json | jq -e '
+            (.services.backend | has("build") | not) and
+            (.services.backend.ports == null) and
+            (.services.backend.networks | keys == ["data", "edge"]) and
+            (.services.db.ports == null) and
+            (.services.db.networks | keys == ["data"]) and
+            (.networks.data.internal == true) and
+            (.networks.edge | .external and .name == "homelab_proxy") and
+            (.services.tunnel.scale == 0) and
+            (.volumes.postgres_data.name == "mypets-deploy_postgres_data")' >/dev/null
+
+          docker network create homelab_proxy
+          # Temporary loopback access for the smoke client on this runner.
+          cat > "$RUNNER_TEMP/mypets-ci.yaml" <<'YAML'
+          services:
+            backend:
+              ports: ["127.0.0.1:18080:8080"]
+          YAML
+          compose=("${base[@]}" -f "$RUNNER_TEMP/mypets-ci.yaml")
+          trap '"${compose[@]}" down --volumes; docker network rm homelab_proxy' EXIT
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 90 db backend
+
+          origin=http://127.0.0.1:18080
+          status() { curl -sS --max-time 12 -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(status "$origin/health/live")" = 204
+          test "$(status "$origin/health/ready")" = 204
+          test "$(status "$origin/docs/")" = 404
+          test "$(status "$origin/openapi.json")" = 404
+          test "$(status "$origin/s/not-a-share-token")" = 404
+
+          smoke_password=ci-only-test-account-password
+          for email in owner@example.test other@example.test; do
+            test "$(status -H 'Content-Type: application/json' \
+              -d "$(jq -nc --arg email "$email" --arg password "$smoke_password" '{email:$email,password:$password}')" \
+              "$origin/api/v1/auth/register")" = 201
+          done
+          pwsh -NoProfile -File tests/smoke-pets.ps1 -BaseUri "$origin" \
+            -PublicBaseUri "https://$MYPETS_PUBLIC_HOST" \
+            -OwnerEmail owner@example.test -OwnerPassword "$smoke_password" \
+            -OtherEmail other@example.test -OtherPassword "$smoke_password"
+
+          backend_id=$("${compose[@]}" ps -q backend)
+          "${compose[@]}" stop db
+          test "$(status "$origin/health/live")" = 204
+          test "$(status "$origin/health/ready")" = 503
+          "${compose[@]}" up -d --wait --wait-timeout 90 db
+          test "$(status "$origin/health/ready")" = 204
+          test "$("${compose[@]}" ps -q backend)" = "$backend_id"
+          test "$(docker inspect --format '{{.RestartCount}}' "$backend_id")" = 0
+          test "$(status -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg password "$smoke_password" '{email:"owner@example.test",password:$password}')" \
+            "$origin/api/v1/auth/login")" = 200
+
+          for endpoint in register login; do
+            for attempt in {1..121}; do
+              # Spoofed client identity must not bypass the origin-wide quota.
+              code=$(status -H "X-Forwarded-For: 192.0.2.$attempt" \
+                -H 'Content-Type: application/json' -d '{}' "$origin/api/v1/auth/$endpoint")
+              if [ "$code" = 429 ]; then break; fi
+              test "$code" = 422
+            done
+            test "$code" = 429
+          done
+
+          "${compose[@]}" stop backend
+          test "$(docker inspect --format '{{.State.ExitCode}}' "$backend_id")" = 0
+          "${compose[@]}" up -d --no-deps --no-build --force-recreate --wait --wait-timeout 90 backend
+          test "$(status -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg password "$smoke_password" '{email:"owner@example.test",password:$password}')" \
+            "$origin/api/v1/auth/login")" = 200
+
+  flutter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.0'
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      - run: flutter test

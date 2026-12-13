@@ -142,6 +142,9 @@ The host URL is `http://<host-address>:<MYPETS_PORT>`.
 
 ## HTTPS pilot deployment
 
+For the existing Colima, Traefik, and Cloudflare Tunnel setup, use the
+[homelab runbook](HOMELAB.md).
+
 Use [compose.deploy.yaml](compose.deploy.yaml) on the Docker host with an HTTPS
 reverse proxy. The deployment has its own persistent database and omits demo
 accounts. Connect the proxy to the Compose `edge` network and forward requests

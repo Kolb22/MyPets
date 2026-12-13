@@ -1,7 +1,7 @@
 import 'package:get/get.dart';
 import 'package:pets/app/modules/register/register_controller.dart';
 
-class RegisterBinding extends Bindings{
+class RegisterBinding extends Bindings {
   @override
   void dependencies() {
     Get.lazyPut(() => RegisterController());

@@ -40,5 +40,4 @@ impl SharedProfileRepository for Postgres {
             },
         ))
     }
-
 }

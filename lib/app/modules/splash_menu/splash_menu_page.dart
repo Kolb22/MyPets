@@ -22,11 +22,10 @@ class SplashMenuPage extends StatelessWidget {
                 color: Colors.black,
                 boxShadow: [
                   BoxShadow(
-                    offset: Offset(3, 3),
-                    blurRadius: 10,
-                    spreadRadius: 2,
-                    color: Colors.black45
-                  )
+                      offset: Offset(3, 3),
+                      blurRadius: 10,
+                      spreadRadius: 2,
+                      color: Colors.black45)
                 ],
                 borderRadius: BorderRadius.only(
                   bottomLeft: Radius.circular(25.0),

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{rejection::PathRejection, Path, State},
@@ -16,8 +16,8 @@ pub(super) async fn show(
         return unavailable();
     };
 
-    match state.shared_profiles.find(&token).await {
-        Ok(Some(profile)) => {
+    match tokio::time::timeout(Duration::from_secs(10), state.shared_profiles.find(&token)).await {
+        Ok(Ok(Some(profile))) => {
             let mut content = String::new();
             for (id, title, value) in [
                 (
@@ -48,8 +48,8 @@ pub(super) async fn show(
             }
             page(StatusCode::OK, &profile.name, &content)
         }
-        Ok(None) => unavailable(),
-        Err(_) => {
+        Ok(Ok(None)) => unavailable(),
+        _ => {
             eprintln!("Could not load a shared pet profile");
             page(
                 StatusCode::INTERNAL_SERVER_ERROR,

@@ -1,6 +1,8 @@
 mod pets;
 mod shared_profiles;
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
@@ -27,7 +29,7 @@ impl Postgres {
         email: &str,
         password: String,
     ) -> anyhow::Result<()> {
-        let hash = hash_password(password).await?;
+        let hash = spawn_blocking(move || hash_password(password)).await??;
         self.insert(&normalize_email(email), &hash).await?;
 
         Ok(())
@@ -98,14 +100,14 @@ impl SessionRepository for Postgres {
 
 pub struct Argon2Credentials {
     fallback_hash: String,
-    password_work_slots: Semaphore,
+    password_work_slots: Arc<Semaphore>,
 }
 
 impl Argon2Credentials {
     pub async fn new() -> anyhow::Result<Self> {
         Ok(Self {
-            fallback_hash: hash_password(String::from("fallback")).await?,
-            password_work_slots: Semaphore::new(4),
+            fallback_hash: spawn_blocking(|| hash_password(String::from("fallback"))).await??,
+            password_work_slots: Arc::new(Semaphore::new(4)),
         })
     }
 }
@@ -113,14 +115,20 @@ impl Argon2Credentials {
 #[async_trait]
 impl Credentials for Argon2Credentials {
     async fn hash(&self, password: String) -> anyhow::Result<String> {
-        let _permit = self.password_work_slots.acquire().await?;
-        hash_password(password).await
+        let permit = self.password_work_slots.clone().acquire_owned().await?;
+        spawn_blocking(move || {
+            // A request timeout cannot cancel work that already started on this thread.
+            let _permit = permit;
+            hash_password(password)
+        })
+        .await?
     }
 
     async fn verify(&self, password: String, hash: Option<String>) -> anyhow::Result<bool> {
         let hash = hash.unwrap_or_else(|| self.fallback_hash.clone());
-        let _permit = self.password_work_slots.acquire().await?;
+        let permit = self.password_work_slots.clone().acquire_owned().await?;
         spawn_blocking(move || {
+            let _permit = permit;
             let hash = PasswordHash::new(&hash).context("Invalid stored password hash")?;
             match Argon2::default().verify_password(password.as_bytes(), &hash) {
                 Ok(()) => Ok(true),
@@ -149,11 +157,8 @@ fn digest_token(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }
 
-async fn hash_password(password: String) -> anyhow::Result<String> {
-    spawn_blocking(move || {
-        let salt = SaltString::generate(&mut OsRng);
-        let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?;
-        Ok(hash.to_string())
-    })
-    .await?
+fn hash_password(password: String) -> anyhow::Result<String> {
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?;
+    Ok(hash.to_string())
 }

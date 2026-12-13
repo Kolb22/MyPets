@@ -41,5 +41,10 @@ The live test registers its own account and creates a pet profile.
 flutter test --dart-define=MYPETS_LIVE_TEST=true --dart-define=MYPETS_API_URL=http://127.0.0.1:18080
 ```
 
+## Homelab deployment
+
+Follow the [homelab runbook](backend/HOMELAB.md) to publish and deploy the ARM64
+backend through the existing Traefik and Cloudflare Tunnel.
+
 See the [OpenWiki quickstart](openwiki/quickstart.md) and
 [MVP backlog](openwiki/mvp-backlog.md) for project context.

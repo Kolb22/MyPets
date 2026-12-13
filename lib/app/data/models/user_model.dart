@@ -8,15 +8,16 @@ class User {
   String? updatedDate;
   List<Null>? pet;
 
-  User(
-      { id,
-       firstName,
-       lastName,
-       email,
-       code,
-       createdDate,
-       updatedDate,
-       pet});
+  User({
+    this.id,
+    this.firstName,
+    this.lastName,
+    this.email,
+    this.code,
+    this.createdDate,
+    this.updatedDate,
+    this.pet,
+  });
 
   User.fromJson(Map<String, dynamic> json) {
     id = json['id'];
@@ -31,7 +32,7 @@ class User {
   Map<String, dynamic> toJson() {
     final Map<String, dynamic> data = <String, dynamic>{};
     data['id'] = id;
-    data['firstName'] =  firstName;
+    data['firstName'] = firstName;
     data['lastName'] = lastName;
     data['email'] = email;
     data['code'] = code;

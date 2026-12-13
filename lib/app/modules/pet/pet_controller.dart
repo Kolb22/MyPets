@@ -8,9 +8,8 @@ import 'package:syncfusion_flutter_pdf/pdf.dart';
 class PetController extends GetxController {
   final MobileRepository _mobileRepository = Get.find<MobileRepository>();
   late final Object? _routePet = Get.arguments;
-  Pet? get pet => _routePet is Pet ? _routePet as Pet : null;
-  OwnedPet? get ownedPet =>
-      _routePet is OwnedPet ? _routePet as OwnedPet : null;
+  Pet? get pet => _routePet is Pet ? _routePet : null;
+  OwnedPet? get ownedPet => _routePet is OwnedPet ? _routePet : null;
 
   Future<void> createPDF() async {
     //Create a PDF document.

@@ -79,8 +79,8 @@ class BottomSplashMenuPart extends StatelessWidget {
                 ),
                 child: TextButton(
                   onPressed: () async {
-                    final email = await Get.toNamed<String>(AppRoutes.REGISTER);
-                    if (email != null && context.mounted) {
+                    final email = await Get.toNamed(AppRoutes.REGISTER);
+                    if (email is String && context.mounted) {
                       await Get.toNamed<void>(AppRoutes.LOGIN,
                           arguments: email);
                     }

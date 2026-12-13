@@ -1,6 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
-import 'package:pets/app/data/dto/userTO.dart';
+import 'package:pets/app/data/dto/user_to.dart';
 import 'package:pets/app/data/models/auth_session.dart';
 
 class UserApi {

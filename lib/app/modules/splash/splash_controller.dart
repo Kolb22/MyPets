@@ -1,19 +1,17 @@
 import 'package:get/get.dart';
 import 'package:pets/app/routes/app_routes.dart';
 
-
-class SplashController extends GetxController{
-
+class SplashController extends GetxController {
   @override
   void onReady() {
     _init();
   }
 
   Future<void> _init() async {
-    try{
+    try {
       await Future.delayed(const Duration(seconds: 4));
       Get.offNamed(AppRoutes.SPLASH_MENU);
-    } catch (e){
+    } catch (e) {
       e.printError();
     }
   }
