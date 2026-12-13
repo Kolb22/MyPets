@@ -1,7 +1,17 @@
 # MyPets
 
+<p align="center">
+  <img src="assets/images/Logo.png" alt="MyPets logo" width="180">
+</p>
+
 MyPets is a Flutter app for managing pet care profiles. The Rust API stores
 profiles in PostgreSQL and serves interactive API documentation.
+
+## Prerequisites
+
+- Flutter SDK with Dart `>=3.4.0 <4.0.0` and Docker Desktop.
+- An emulator, physical device, or supported browser.
+- For Android builds: Java 17, Android SDK 36, and Android NDK `28.2.13676358`.
 
 ## Run locally
 
@@ -48,3 +58,26 @@ backend through the existing Traefik and Cloudflare Tunnel.
 
 See the [OpenWiki quickstart](openwiki/quickstart.md) and
 [MVP backlog](openwiki/mvp-backlog.md) for project context.
+
+## Contributing
+
+Keep changes aligned with the existing page/controller/binding structure, and
+add or update tests for changed behavior. Before submitting, run:
+
+```bash
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+```
+
+See [`AGENTS.md`](AGENTS.md) for repository-specific development conventions.
+
+## Author
+
+**Kevin Leon**
+
+- [Portfolio](https://kevinleon.dev/)
+- [LinkedIn](https://www.linkedin.com/in/kevinoleonberrios/)
+- [GitHub](https://github.com/Kolb22)
+
+MyPets is currently a portfolio and product-development prototype. It is not intended to store or expose real personal, medical, or emergency information in production.
