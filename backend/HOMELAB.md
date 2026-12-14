@@ -138,3 +138,22 @@ docker compose --env-file backend/.env -f backend/compose.deploy.yaml \
 Watch memory use against the limits, CPU saturation, health status, and response
 latency. Adjust the optional `MYPETS_*_CPUS` and `MYPETS_*_MEMORY` values in
 `.env`, then rerun the deployment command.
+
+## Deploy the latest release manually
+
+On the Mac mini, use the manual updater with the deployment checkout at
+`~/homelab/apps/mypets`. If the helper is installed outside the checkout, run:
+
+```sh
+sh ~/homelab/ops/mypets-deploy/update-homelab.sh
+```
+
+You can also run `sh backend/update-homelab.sh` from a checkout containing the
+script. The updater fetches `main` and checks that the image tagged for that
+exact commit matches GHCR's `production` digest. An unpublished or unpromoted
+commit leaves the running deployment in place. Start Colima before deploying.
+
+The checkout advances by fast-forward only. The updater makes a PostgreSQL
+dump under `~/homelab/backups/mypets` before applying changes to the migration
+files, and records the new image digest in `.env` after Compose reports healthy.
+Check `~/homelab/ops/mypets-deploy/last-check` for the latest completed check.
